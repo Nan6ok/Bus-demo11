@@ -1,51 +1,81 @@
-// 模擬巴士沿路線移動
-let busSimulationIndex = 0;
-let busTimer;
+const map = L.map("map").setView([22.3193, 114.1694], 12);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  attribution: "© OpenStreetMap contributors",
+}).addTo(map);
 
-async function loadKMB(route) {
-  clearMarkers();
+let markers = [];
+let busMarkers = [];
 
-  const res = await fetch(`https://data.etabus.gov.hk/v1/transport/kmb/route-stop/${route}/outbound/1`);
-  const data = await res.json();
-
-  let stops = [];
-  document.getElementById('stopList').innerHTML = "";
-  for (let stop of data.data) {
-    const stopInfo = await fetch(`https://data.etabus.gov.hk/v1/transport/kmb/stop/${stop.stop}`);
-    const stopData = await stopInfo.json();
-
-    const li = document.createElement("li");
-    li.textContent = stopData.data.name_tc + " (" + stopData.data.name_en + ")";
-    document.getElementById('stopList').appendChild(li);
-
-    let marker = L.marker([stopData.data.lat, stopData.data.long]).addTo(map)
-      .bindPopup(stopData.data.name_en);
-    stopMarkers.push(marker);
-
-    stops.push([stopData.data.lat, stopData.data.long]);
+document.getElementById("loadRoute").addEventListener("click", async () => {
+  const company = document.getElementById("company").value;
+  const route = document.getElementById("route").value.trim().toUpperCase();
+  if (!route) {
+    alert("請輸入路線號碼！");
+    return;
   }
 
-  simulateBus(stops, route);
+  loadRouteData(company, route);
+});
+
+async function loadRouteData(company, route) {
+  clearMap();
+
+  // API URL
+  let stopApi, etaApi;
+  if (company === "kmb") {
+    stopApi = `https://data.etabus.gov.hk/v1/transport/kmb/route-stop/${route}/inbound/1`;
+    etaApi = `https://data.etabus.gov.hk/v1/transport/kmb/eta/${route}`;
+  } else {
+    stopApi = `https://rt.data.gov.hk/v1/transport/citybus-nwfb/route-stop/${company}/${route}/inbound`;
+    etaApi = `https://rt.data.gov.hk/v1/transport/citybus-nwfb/eta/${company}/${route}`;
+  }
+
+  try {
+    // 取得途經站
+    const stopRes = await fetch(stopApi);
+    const stopData = await stopRes.json();
+
+    const stopList = document.getElementById("stopList");
+    stopList.innerHTML = "";
+
+    for (let stop of stopData.data.slice(0, 30)) {
+      const li = document.createElement("li");
+      li.textContent = stop.stop + " (" + stop.seq + ")";
+      stopList.appendChild(li);
+
+      if (stop.lat && stop.long) {
+        const marker = L.marker([stop.lat, stop.long]).addTo(map);
+        markers.push(marker);
+      }
+    }
+
+    // 取得 ETA 和車牌
+    const etaRes = await fetch(etaApi);
+    const etaData = await etaRes.json();
+
+    for (let bus of etaData.data) {
+      if (bus.lat && bus.long) {
+        const busMarker = L.marker([bus.lat, bus.long], {
+          icon: L.icon({
+            iconUrl: "assets/bus-icon.png",
+            iconSize: [30, 30],
+          }),
+        }).addTo(map);
+        busMarker.bindPopup(
+          `🚍 車牌: ${bus.plate || "未知"}<br>⏱️ 到站: ${bus.eta || "未知"}`
+        );
+        busMarkers.push(busMarker);
+      }
+    }
+  } catch (err) {
+    console.error("API 錯誤:", err);
+    alert("無法取得巴士資料，請檢查路線/公司是否正確！");
+  }
 }
 
-// 模擬巴士行駛
-function simulateBus(stops, route) {
-  if (busTimer) clearInterval(busTimer);
-  busMarkers.forEach(m => map.removeLayer(m));
+function clearMap() {
+  markers.forEach((m) => map.removeLayer(m));
+  busMarkers.forEach((m) => map.removeLayer(m));
+  markers = [];
   busMarkers = [];
-
-  let busMarker = L.marker(stops[0], { icon: busIcon }).addTo(map)
-    .bindPopup(`巴士 ${route}<br>模擬位置`);
-  busMarkers.push(busMarker);
-
-  busSimulationIndex = 0;
-
-  busTimer = setInterval(() => {
-    if (busSimulationIndex < stops.length - 1) {
-      busSimulationIndex++;
-      busMarker.setLatLng(stops[busSimulationIndex]);
-    } else {
-      busSimulationIndex = 0; // 重新循環（模擬新一班車）
-    }
-  }, 5000); // 每 5 秒跳去下一個站
 }
